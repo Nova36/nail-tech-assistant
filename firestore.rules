@@ -6,6 +6,30 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
+    // Membership, approval, and budget records are server-managed only. The
+    // Firebase Admin SDK used by the Next.js backend bypasses these client
+    // rules; browsers must never be able to approve themselves or alter usage.
+    match /accessRequests/{requestId} {
+      allow read, write: if false;
+    }
+    match /members/{uid} {
+      allow read, write: if false;
+    }
+    match /monthlyUsage/{usageId} {
+      allow read, write: if false;
+    }
+    match /artistShares/{shareId} {
+      allow read, write: if false;
+    }
+    // Web Push subscriptions are server-managed and scoped to approved admin
+    // devices. Browsers must never read, create, update, or delete them.
+    match /pushSubscriptions/{subscriptionId} {
+      allow read, write: if false;
+    }
+    match /generationReservations/{reservationId} {
+      allow read, write: if false;
+    }
+
     // Epic C — references collection.
     // Owner is in the document field `userId`. userId is immutable on update.
     match /references/{refId} {

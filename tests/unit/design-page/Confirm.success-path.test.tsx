@@ -104,9 +104,17 @@ describe('AC#1 — success branch renders NailVisualizer + ShapeSelector', () =>
     expect(screen.queryByTestId('generation-preview')).toBeNull();
   });
 
-  it('still shows prompt text "red glitter" on success (no regression)', async () => {
+  it('makes the initial prompt available in the unified editor on focus', async () => {
     await renderConfirmSuccess('almond');
-    expect(screen.getByText(/red glitter/i)).toBeTruthy();
+    const textarea = screen
+      .getAllByRole('textbox')
+      .find((element) =>
+        element.hasAttribute('aria-disabled')
+      ) as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+    fireEvent.focus(textarea);
+    expect(textarea.value).toBe(PROMPT_TEXT);
+    expect(screen.getByRole('button', { name: /regenerate/i })).toBeTruthy();
   });
 });
 
@@ -330,14 +338,15 @@ describe('e5 — ChatRefinementPanel mounts alongside visualizer', () => {
     expect(items[0]).toHaveTextContent('first turn');
   });
 
-  it('keeps RegenerateButton in the success branch (P0 fallback preserved)', async () => {
+  it('exposes the unified Regenerate action in the success branch', async () => {
     await renderConfirmSuccess('almond');
-    // RegenerateButton renders a button with /regenerate/i name in some
-    // existing variant; assert at least one regenerate-y button persists.
-    const regenerateButton = screen.queryByRole('button', {
-      name: /regenerate/i,
-    });
-    expect(regenerateButton).not.toBeNull();
+    const textarea = screen
+      .getAllByRole('textbox')
+      .find((element) =>
+        element.hasAttribute('aria-disabled')
+      ) as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    expect(screen.getByRole('button', { name: /regenerate/i })).toBeTruthy();
   });
 
   it('clicking a non-current chat turn updates visualizer image to that turn', async () => {

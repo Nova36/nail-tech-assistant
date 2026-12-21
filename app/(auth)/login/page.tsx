@@ -6,6 +6,12 @@ import { loginAction, type LoginActionState } from './actions';
 
 const initialState: LoginActionState = { status: 'idle' };
 
+type GoogleSignInState =
+  | { status: 'idle' }
+  | { status: 'signing_in' }
+  | { status: 'requested' }
+  | { status: 'error'; message: string };
+
 function BrandMark() {
   return (
     <svg
@@ -57,6 +63,9 @@ export default function LoginPage() {
     initialState
   );
   const [email, setEmail] = useState('');
+  const [googleState, setGoogleState] = useState<GoogleSignInState>({
+    status: 'idle',
+  });
   const sentHeadingRef = useRef<HTMLHeadingElement>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
 
@@ -71,6 +80,66 @@ export default function LoginPage() {
       emailInputRef.current?.focus();
     }
   }, [email, state.status]);
+
+  async function signInWithGoogle(): Promise<void> {
+    setGoogleState({ status: 'signing_in' });
+
+    try {
+      const { getAuth, GoogleAuthProvider, signInWithPopup, signOut } =
+        await import('firebase/auth');
+      const { createBrowserFirebaseClient } =
+        await import('@/lib/firebase/client');
+
+      const auth = getAuth(createBrowserFirebaseClient());
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const credential = await signInWithPopup(auth, provider);
+      const idToken = await credential.user.getIdToken();
+      const response = await fetch('/api/auth/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        await signOut(auth).catch(() => undefined);
+
+        if (response.status === 403 && payload?.error === 'not_allowed') {
+          setGoogleState({ status: 'requested' });
+          return;
+        }
+
+        setGoogleState({
+          status: 'error',
+          message:
+            payload?.message ??
+            'Could not establish a session. Please try again.',
+        });
+        return;
+      }
+
+      window.location.replace('/');
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setGoogleState({ status: 'idle' });
+        return;
+      }
+
+      const message =
+        code === 'auth/popup-blocked'
+          ? 'Your browser blocked the Google sign-in window. Allow pop-ups and try again.'
+          : code === 'auth/network-request-failed'
+            ? 'A network error blocked Google sign-in. Check your connection and try again.'
+            : 'Google sign-in could not be completed. Please try again.';
+      setGoogleState({ status: 'error', message });
+    }
+  }
 
   return (
     <section className="relative overflow-hidden rounded-[28px] border border-[color:rgb(212_203_197_/_0.7)] bg-background/85 shadow-[0_20px_60px_rgba(61,53,48,0.14)] backdrop-blur-sm">
@@ -93,73 +162,127 @@ export default function LoginPage() {
               Welcome <span className="italic text-primary">back.</span>
             </h1>
             <p className="mx-auto max-w-sm font-body text-sm leading-6 text-muted-foreground">
-              Sign in with your email link to continue into your curated nail
-              design studio.
+              Continue with Google or a secure email link to enter your curated
+              nail design studio.
             </p>
           </div>
         </div>
 
-        {state.status === 'sent' ? (
+        {state.status === 'sent' ||
+        state.status === 'requested' ||
+        googleState.status === 'requested' ? (
           <div className="rounded-[24px] border border-[color:rgb(201_169_110_/_0.35)] bg-background/90 p-6 text-center shadow-[0_12px_32px_rgba(61,53,48,0.08)]">
             <p className="mb-3 font-body text-[11px] font-medium uppercase tracking-[0.24em] text-primary">
-              Sign-In Link Sent
+              {state.status === 'sent'
+                ? 'Sign-In Link Sent'
+                : 'Request Received'}
             </p>
             <h2
               ref={sentHeadingRef}
               tabIndex={-1}
               className="font-heading-display text-3xl font-normal text-foreground outline-none"
             >
-              Check your inbox
+              {state.status === 'sent'
+                ? 'Check your inbox'
+                : 'Approval pending'}
             </h2>
             <p className="mt-4 font-body text-sm leading-6 text-muted-foreground">
-              Check your email for a secure sign-in link. The link expires in
-              about an hour.
+              {state.status === 'sent'
+                ? 'Check your email for a secure sign-in link. The link expires in about an hour.'
+                : 'The studio owner will review your request. Once approved, return here and sign in again.'}
             </p>
           </div>
         ) : (
-          <form action={formAction} className="space-y-5">
-            <div className="space-y-2">
-              <label
-                htmlFor="email"
-                className="block font-body text-[12px] font-medium uppercase tracking-[0.18em] text-muted-foreground"
-              >
-                Email
-              </label>
-              <input
-                ref={emailInputRef}
-                id="email"
-                name="email"
-                type="email"
-                required
-                autoComplete="email"
-                inputMode="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className="min-h-12 w-full rounded-xl border border-[color:rgb(212_203_197_/_0.95)] bg-white px-4 py-3 font-body text-[15px] text-foreground shadow-[0_1px_3px_rgba(61,53,48,0.06)] outline-none transition focus:border-primary focus:ring-2 focus:ring-[color:rgb(107_63_94_/_0.18)]"
-                placeholder="you@example.com"
-              />
-            </div>
+          <div className="space-y-5">
+            <button
+              type="button"
+              disabled={googleState.status === 'signing_in' || pending}
+              onClick={() => void signInWithGoogle()}
+              className="flex min-h-12 w-full items-center justify-center gap-3 rounded-xl border border-[color:rgb(212_203_197_/_0.95)] bg-white px-4 py-3 font-body text-sm font-medium text-foreground shadow-[0_1px_3px_rgba(61,53,48,0.06)] transition hover:bg-background focus:outline-none focus:ring-2 focus:ring-[color:rgb(107_63_94_/_0.18)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5">
+                <path
+                  fill="#4285F4"
+                  d="M21.6 12.23c0-.71-.06-1.4-.18-2.06H12v3.9h5.38a4.6 4.6 0 0 1-2 3.02v2.53h3.24c1.9-1.75 2.98-4.33 2.98-7.39Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 22c2.7 0 4.98-.9 6.63-2.38l-3.24-2.53c-.9.6-2.05.96-3.39.96-2.61 0-4.83-1.77-5.62-4.14H3.03v2.61A10 10 0 0 0 12 22Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M6.38 13.91A6.02 6.02 0 0 1 6.07 12c0-.66.11-1.3.31-1.91V7.48H3.03A10 10 0 0 0 2 12c0 1.61.39 3.14 1.03 4.52l3.35-2.61Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 5.95c1.47 0 2.79.5 3.82 1.5l2.88-2.88A9.65 9.65 0 0 0 12 2a10 10 0 0 0-8.97 5.48l3.35 2.61C7.17 7.72 9.39 5.95 12 5.95Z"
+                />
+              </svg>
+              {googleState.status === 'signing_in'
+                ? 'Signing in…'
+                : 'Continue with Google'}
+            </button>
 
             <div aria-live="polite" className="min-h-6">
-              {state.status === 'rejected' ? (
+              {googleState.status === 'error' ? (
                 <p className="font-body text-sm text-destructive">
-                  {state.message}
+                  {googleState.message}
                 </p>
               ) : null}
             </div>
 
-            <button
-              type="submit"
-              disabled={pending}
-              className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 py-3 font-body text-sm font-medium tracking-[0.08em] text-primary-foreground transition hover:bg-[color:rgb(91_50_79)] focus:outline-none focus:ring-2 focus:ring-[color:rgb(107_63_94_/_0.28)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {pending ? 'Sending link…' : 'Send Sign-In Link'}
-            </button>
+            <div className="flex items-center gap-3" aria-hidden="true">
+              <div className="h-px flex-1 bg-[color:rgb(212_203_197_/_0.8)]" />
+              <span className="font-body text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
+                Or use email
+              </span>
+              <div className="h-px flex-1 bg-[color:rgb(212_203_197_/_0.8)]" />
+            </div>
 
-            <p className="text-center font-body text-[12px] leading-5 text-muted-foreground">
-              We&apos;ll email a magic link tied to the configured address only.
-            </p>
-          </form>
+            <form action={formAction} className="space-y-5">
+              <div className="space-y-2">
+                <label
+                  htmlFor="email"
+                  className="block font-body text-[12px] font-medium uppercase tracking-[0.18em] text-muted-foreground"
+                >
+                  Email
+                </label>
+                <input
+                  ref={emailInputRef}
+                  id="email"
+                  name="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  inputMode="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="min-h-12 w-full rounded-xl border border-[color:rgb(212_203_197_/_0.95)] bg-white px-4 py-3 font-body text-[15px] text-foreground shadow-[0_1px_3px_rgba(61,53,48,0.06)] outline-none transition focus:border-primary focus:ring-2 focus:ring-[color:rgb(107_63_94_/_0.18)]"
+                  placeholder="you@example.com"
+                />
+              </div>
+
+              <div aria-live="polite" className="min-h-6">
+                {state.status === 'rejected' ? (
+                  <p className="font-body text-sm text-destructive">
+                    {state.message}
+                  </p>
+                ) : null}
+              </div>
+
+              <button
+                type="submit"
+                disabled={pending || googleState.status === 'signing_in'}
+                className="flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 py-3 font-body text-sm font-medium tracking-[0.08em] text-primary-foreground transition hover:bg-[color:rgb(91_50_79)] focus:outline-none focus:ring-2 focus:ring-[color:rgb(107_63_94_/_0.28)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {pending ? 'Checking access…' : 'Continue with Email'}
+              </button>
+
+              <p className="text-center font-body text-[12px] leading-5 text-muted-foreground">
+                Every new account requires studio-owner approval.
+              </p>
+            </form>
+          </div>
         )}
       </div>
     </section>

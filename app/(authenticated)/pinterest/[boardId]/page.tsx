@@ -6,7 +6,9 @@ import { EmptyPinsState } from '@/components/pinterest/EmptyPinsState';
 import { InsufficientScopeView } from '@/components/pinterest/InsufficientScopeView';
 import { PinGrid } from '@/components/pinterest/PinGrid';
 import { PinGridSkeleton } from '@/components/pinterest/PinGridSkeleton';
+import { PinterestUnavailable } from '@/components/pinterest/PinterestUnavailable';
 import { TokenInvalidView } from '@/components/pinterest/TokenInvalidView';
+import { isPinterestBoardsEnabled } from '@/lib/pinterest/availability';
 import {
   listPinterestBoardPins,
   verifyPinterestToken,
@@ -96,6 +98,10 @@ type Props = {
 
 export default async function BoardDetailPage({ params }: Props) {
   const { boardId } = await params;
+  if (!isPinterestBoardsEnabled()) {
+    return <PinterestUnavailable />;
+  }
+
   const verify = await verifyPinterestToken();
 
   if (!verify.ok) {

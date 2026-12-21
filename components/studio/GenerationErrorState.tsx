@@ -70,6 +70,11 @@ const ERROR_COPY: Record<
     body: "We couldn't complete this design. Adjust your inputs and try again.",
     primaryCta: '← Back to adjust',
   },
+  budget_exceeded: {
+    heading: 'Monthly allowance reached.',
+    body: 'Your image-generation allowance resets on the first day of next month. The studio owner can also adjust your account limit.',
+    primaryCta: '← Back to adjust',
+  },
   unknown: {
     heading: 'Something went wrong.',
     body: "We couldn't complete this design. Adjust your inputs and try again.",

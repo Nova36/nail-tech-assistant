@@ -3,6 +3,10 @@
 import { getFirestore } from 'firebase-admin/firestore';
 
 import { generate } from '@/lib/ai/generate';
+import {
+  reserveGenerationCredit,
+  settleGenerationCredit,
+} from '@/lib/auth/access';
 import { resolveImageUrl } from '@/lib/designs/imageUrl';
 import {
   createDesignDraft,
@@ -87,6 +91,7 @@ export type GenerateDesignErrorCode =
   | 'invalid_input'
   | 'design_not_found'
   | 'design_unauthorized'
+  | 'budget_exceeded'
   | 'refusal'
   | 'rate_limit'
   | 'network'
@@ -243,81 +248,103 @@ export async function generateDesign(input: {
 
   const resolvedReferences = references.filter(isReference);
   const [primaryReference, ...secondaryReferences] = resolvedReferences;
-  const started = await persistGenerationStart({
-    userId: session.uid,
-    designId,
-    requestJson: {
+  const credit = await reserveGenerationCredit(session);
+  if (!credit.ok) {
+    return generateDesignFailure(
+      credit.reason === 'budget_exceeded' ? 'budget_exceeded' : 'unauthorized',
+      credit.message
+    );
+  }
+
+  try {
+    const started = await persistGenerationStart({
+      userId: session.uid,
       designId,
-      primaryReferenceId: design.primaryReferenceId,
-      secondaryReferenceIds: design.secondaryReferenceIds,
+      requestJson: {
+        designId,
+        primaryReferenceId: design.primaryReferenceId,
+        secondaryReferenceIds: design.secondaryReferenceIds,
+        promptText: design.promptText,
+        nailShape: design.nailShape,
+      },
+    });
+
+    if (!started.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
+      return generateDesignFailure(
+        mapPersistGenerationStartReason(started.reason),
+        started.message
+      );
+    }
+
+    const outcome = await generate({
+      primaryReference,
+      secondaryReferences,
       promptText: design.promptText,
       nailShape: design.nailShape,
-    },
-  });
+    });
 
-  if (!started.ok) {
-    return generateDesignFailure(
-      mapPersistGenerationStartReason(started.reason),
-      started.message
+    const persisted = await persistGenerationResult({
+      generationId: started.generationId,
+      userId: session.uid,
+      designId,
+      outcome,
+    });
+
+    if (!outcome.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
+    }
+
+    if (!persisted.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
+      return generateDesignFailure(
+        mapPersistGenerationResultReason(persisted.reason),
+        persisted.message
+      );
+    }
+
+    if (!outcome.ok) {
+      return generateDesignFailure(
+        mapGenerateReason(outcome.reason),
+        outcome.message
+      );
+    }
+
+    const ext = mimeTypeToExtension(outcome.mimeType);
+    const imageUrl = await resolveImageUrl(
+      generationPath(session.uid, started.generationId, ext)
     );
-  }
 
-  const outcome = await generate({
-    primaryReference,
-    secondaryReferences,
-    promptText: design.promptText,
-    nailShape: design.nailShape,
-  });
+    if (!imageUrl) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
+      return generateDesignFailure(
+        'storage_fail',
+        'generation image unavailable'
+      );
+    }
 
-  const persisted = await persistGenerationResult({
-    generationId: started.generationId,
-    userId: session.uid,
-    designId,
-    outcome,
-  });
-
-  if (!persisted.ok) {
-    return generateDesignFailure(
-      mapPersistGenerationResultReason(persisted.reason),
-      persisted.message
+    const persistedGenerationSnap = await db
+      .collection('generations')
+      .doc(started.generationId)
+      .withConverter(generationConverter)
+      .get();
+    const persistedGeneration = persistedGenerationSnap.exists
+      ? (persistedGenerationSnap.data() ?? null)
+      : null;
+    const nailSwatchUrl = await resolveImageUrl(
+      persistedGeneration?.nailSwatchStoragePath ?? null
     );
+
+    await settleGenerationCredit(session, credit.reservation, 'committed');
+
+    return {
+      status: 'success',
+      generationId: started.generationId,
+      imageUrl,
+      nailSwatchUrl,
+    };
+  } catch (error) {
+    await settleGenerationCredit(session, credit.reservation, 'refunded');
+    throw error;
   }
-
-  if (!outcome.ok) {
-    return generateDesignFailure(
-      mapGenerateReason(outcome.reason),
-      outcome.message
-    );
-  }
-
-  const ext = mimeTypeToExtension(outcome.mimeType);
-  const imageUrl = await resolveImageUrl(
-    generationPath(session.uid, started.generationId, ext)
-  );
-
-  if (!imageUrl) {
-    return generateDesignFailure(
-      'storage_fail',
-      'generation image unavailable'
-    );
-  }
-
-  const persistedGenerationSnap = await db
-    .collection('generations')
-    .doc(started.generationId)
-    .withConverter(generationConverter)
-    .get();
-  const persistedGeneration = persistedGenerationSnap.exists
-    ? (persistedGenerationSnap.data() ?? null)
-    : null;
-  const nailSwatchUrl = await resolveImageUrl(
-    persistedGeneration?.nailSwatchStoragePath ?? null
-  );
-
-  return {
-    status: 'success',
-    generationId: started.generationId,
-    imageUrl,
-    nailSwatchUrl,
-  };
 }

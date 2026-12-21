@@ -1,7 +1,7 @@
 import { getAuth } from 'firebase-admin/auth';
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { assertAllowedEmail } from '@/lib/auth/allowlist';
+import { provisionMembership } from '@/lib/auth/access';
 import { createServerFirebaseAdmin } from '@/lib/firebase/server';
 
 export const runtime = 'nodejs';
@@ -56,16 +56,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   const email = decoded.email ?? '';
-  const gate = assertAllowedEmail(email);
-  if (!gate.ok) {
-    console.error('[api/auth/session] allowlist rejection', {
-      reason: gate.reason,
+  const membership = await provisionMembership(decoded.uid, email);
+  if (!membership) {
+    console.error('[api/auth/session] membership rejection', {
+      uid: decoded.uid,
       email_domain: email.split('@')[1] ?? null,
     });
     return NextResponse.json(
       {
         error: 'not_allowed',
-        message: 'This account is not allowed to sign in.',
+        message: 'This account is awaiting approval or has been suspended.',
       },
       { status: 403 }
     );

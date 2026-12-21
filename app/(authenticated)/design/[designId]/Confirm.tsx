@@ -6,11 +6,11 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ChatRefinementPanel,
   type ChatTurnView,
+  type PromptHistoryView,
 } from '@/components/ChatRefinementPanel';
-import { IterationTimeline } from '@/components/IterationTimeline';
 import { GenerationPending } from '@/components/LoadingStates';
 import { VisualizerFrame } from '@/components/NailVisualizer';
-import { RegenerateButton } from '@/components/RegenerateButton';
+import { ShareWithNailArtist } from '@/components/ShareWithNailArtist';
 import { GenerationErrorState } from '@/components/studio/GenerationErrorState';
 import { WizardProgressStrip } from '@/components/studio/WizardProgressStrip';
 
@@ -27,6 +27,7 @@ type ConfirmProps = {
   initialImageUrl?: string | null;
   initialSwatchUrl?: string | null;
   initialChatTurns?: ChatTurnView[];
+  promptHistory?: PromptHistoryView[];
   designName?: string | null;
 };
 
@@ -60,6 +61,7 @@ const FAILURE_STATUS_COPY: Record<GenerateDesignErrorCode, string> = {
   invalid_input: 'Something went wrong',
   design_not_found: 'Something went wrong',
   design_unauthorized: 'Something went wrong',
+  budget_exceeded: 'Monthly allowance reached',
   unknown: 'Something went wrong',
 };
 
@@ -78,11 +80,13 @@ export function Confirm({
   initialImageUrl,
   initialSwatchUrl,
   initialChatTurns = [],
+  promptHistory,
   designName,
 }: ConfirmProps) {
   const router = useRouter();
   const chatTurns = initialChatTurns;
   const [viewingTurnIndex, setViewingTurnIndex] = useState<number | null>(null);
+  const [viewingHistoryId, setViewingHistoryId] = useState<string | null>(null);
   const [state, setState] = useState<GenerationState>(
     initialImageUrl && latestGenerationId
       ? {
@@ -192,9 +196,24 @@ export function Confirm({
     viewingTurnIndex !== null
       ? (orderedChatTurns[viewingTurnIndex] ?? null)
       : null;
+  const selectedHistoryEntry =
+    viewingHistoryId === null
+      ? null
+      : ((promptHistory ?? []).find((entry) => entry.id === viewingHistoryId) ??
+        null);
   const visualizerImageUrl =
     state.phase === 'success'
-      ? (selectedTurn?.imageUrl ?? state.imageUrl)
+      ? (selectedHistoryEntry?.imageUrl ??
+        selectedTurn?.imageUrl ??
+        state.imageUrl)
+      : null;
+  const visualizerGenerationId =
+    state.phase === 'success'
+      ? selectedHistoryEntry
+        ? selectedHistoryEntry.status === 'success'
+          ? selectedHistoryEntry.generationId
+          : null
+        : (selectedTurn?.generationId ?? state.generationId)
       : null;
 
   return (
@@ -245,64 +264,14 @@ export function Confirm({
                   </div>
                 </VisualizerFrame>
 
-                <div className="hidden md:block">
-                  <IterationTimeline
-                    turns={orderedChatTurns}
-                    viewingTurnIndex={viewingTurnIndex}
-                    onTurnSelect={(turn) => {
-                      const nextIndex = turn
-                        ? orderedChatTurns.findIndex(
-                            (item) => item.id === turn.id
-                          )
-                        : null;
-                      setViewingTurnIndex(nextIndex);
-                    }}
+                {visualizerGenerationId ? (
+                  <ShareWithNailArtist
+                    designId={designId}
+                    generationId={visualizerGenerationId}
                   />
-                </div>
-
-                {promptText ? (
-                  <div className="rounded-[24px] border border-border/70 bg-card/70 p-4 text-sm shadow-[0_20px_50px_rgba(61,53,48,0.08)]">
-                    <p className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">
-                      Prompt
-                    </p>
-                    <p className="mt-2 text-foreground">{promptText}</p>
-                  </div>
                 ) : null}
 
-                <div className="flex justify-center">
-                  <RegenerateButton
-                    designId={designId}
-                    onStart={() => {
-                      if (state.phase === 'success') {
-                        priorSuccessRef.current = state;
-                      }
-                      setViewingTurnIndex(null);
-                      setState({ phase: 'pending' });
-                    }}
-                    onError={() => {
-                      if (priorSuccessRef.current) {
-                        setState(priorSuccessRef.current);
-                      }
-                    }}
-                    onSuccess={(payload) =>
-                      setState({
-                        phase: 'success',
-                        generationId: payload.generationId,
-                        imageUrl:
-                          payload.imageUrl ??
-                          priorSuccessRef.current?.imageUrl ??
-                          '',
-                        swatchUrl: payload.nailSwatchUrl ?? null,
-                      })
-                    }
-                  />
-                </div>
-
                 <div className="space-y-3 text-center">
-                  <div className="block text-sm text-muted-foreground md:hidden">
-                    Refinement chat works best on tablet — open this design on
-                    your iPad.
-                  </div>
                   <button
                     type="button"
                     onClick={() => router.push('/design/new')}
@@ -313,19 +282,55 @@ export function Confirm({
                 </div>
               </div>
 
-              <div className="hidden md:flex">
+              <div className="flex min-w-0">
                 <ChatRefinementPanel
                   designId={designId}
                   designName={designName}
+                  initialPrompt={promptText}
+                  promptHistory={promptHistory}
                   initialChatTurns={orderedChatTurns}
                   viewingTurnIndex={viewingTurnIndex}
+                  viewingHistoryId={viewingHistoryId}
+                  onGenerationStart={() => {
+                    if (state.phase === 'success') {
+                      priorSuccessRef.current = state;
+                    }
+                    setViewingTurnIndex(null);
+                    setViewingHistoryId(null);
+                    setState({ phase: 'pending' });
+                  }}
+                  onGenerationError={() => {
+                    if (priorSuccessRef.current) {
+                      setState(priorSuccessRef.current);
+                    }
+                  }}
+                  onRegenerateSuccess={(payload) =>
+                    setState({
+                      phase: 'success',
+                      generationId: payload.generationId,
+                      imageUrl:
+                        payload.imageUrl ??
+                        priorSuccessRef.current?.imageUrl ??
+                        '',
+                      swatchUrl: payload.nailSwatchUrl ?? null,
+                    })
+                  }
                   onTurnImageSelect={(turn) => {
+                    setViewingHistoryId(null);
                     const nextIndex = turn
                       ? orderedChatTurns.findIndex(
                           (item) => item.id === turn.id
                         )
                       : null;
                     setViewingTurnIndex(nextIndex);
+                  }}
+                  onPromptHistorySelect={(entry) => {
+                    setViewingTurnIndex(null);
+                    setViewingHistoryId(
+                      entry?.status === 'success' && entry.generationId
+                        ? entry.id
+                        : null
+                    );
                   }}
                 />
               </div>

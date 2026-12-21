@@ -174,7 +174,7 @@ describe('generateImage — happy path', () => {
       contents: Array<{ role: string; parts: unknown[] }>;
       config?: { responseModalities?: string[] };
     };
-    expect(payload.model).toBe('gemini-3.1-flash-image-preview');
+    expect(payload.model).toBe('gemini-3.1-flash-image');
     expect(payload.contents).toHaveLength(1);
     expect(payload.contents[0].role).toBe('user');
     expect(payload.contents[0].parts.length).toBeGreaterThanOrEqual(2);

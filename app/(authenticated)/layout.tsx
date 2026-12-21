@@ -2,7 +2,12 @@ import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
+import { countPendingAccessRequests, getMembership } from '@/lib/auth/access';
 import { getSessionFromCookieString } from '@/lib/firebase/session';
+import { isPinterestBoardsEnabled } from '@/lib/pinterest/availability';
+import { countUnreviewedArtistShares } from '@/lib/shares';
+
+import type { Session } from '@/lib/firebase/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -166,7 +171,9 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: '/', label: 'Dashboard', icon: 'home', active: true },
       { href: '/design/new', label: 'New Design', icon: 'grid', badge: 'New' },
-      { href: '/pinterest', label: 'Boards', icon: 'pin' },
+      ...(isPinterestBoardsEnabled()
+        ? [{ href: '/pinterest', label: 'Boards', icon: 'pin' as const }]
+        : []),
       { href: '/library', label: 'Library', icon: 'box' },
     ],
   },
@@ -179,12 +186,34 @@ function NavIcon({ kind }: { kind: NavIconKind }) {
   return <BoxIcon />;
 }
 
+type AdminNavigationCounts = {
+  pendingApprovals: number;
+  unreviewedShares: number;
+};
+
+function CountBadge({ count, label }: { count: number; label: string }) {
+  if (count <= 0) return null;
+  const displayCount = count > 99 ? '99+' : String(count);
+  return (
+    <span
+      aria-label={`${count} ${label}`}
+      className="rounded-full bg-[color:rgb(201_169_110_/_0.28)] px-2 py-0.5 font-body text-[11px] font-semibold tabular-nums text-foreground"
+    >
+      {displayCount}
+    </span>
+  );
+}
+
 function Sidebar({
   displayName,
   email,
+  isAdmin,
+  adminCounts,
 }: {
   displayName: string;
   email: string;
+  isAdmin: boolean;
+  adminCounts: AdminNavigationCounts;
 }) {
   const initials = displayName
     .split(' ')
@@ -271,6 +300,38 @@ function Sidebar({
           </div>
         ))}
         <div className="mt-auto space-y-1">
+          {isAdmin ? (
+            <>
+              <Link
+                href="/admin/shares"
+                className="group flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 font-body text-sm text-foreground/80 transition outline-none hover:bg-[color:rgb(212_203_197_/_0.45)] focus-visible:ring-2 focus-visible:ring-[color:rgb(107_63_94_/_0.22)]"
+              >
+                <span className="text-foreground/60">
+                  <BoxIcon />
+                </span>
+                <span className="font-medium tracking-[0.01em]">
+                  Shared Designs
+                </span>
+                <CountBadge
+                  count={adminCounts.unreviewedShares}
+                  label="unreviewed shared designs"
+                />
+              </Link>
+              <Link
+                href="/admin/members"
+                className="group flex min-h-[44px] items-center gap-3 rounded-xl px-3 py-2.5 font-body text-sm text-foreground/80 transition outline-none hover:bg-[color:rgb(212_203_197_/_0.45)] focus-visible:ring-2 focus-visible:ring-[color:rgb(107_63_94_/_0.22)]"
+              >
+                <span className="text-foreground/60">
+                  <SettingsIcon />
+                </span>
+                <span className="font-medium tracking-[0.01em]">Members</span>
+                <CountBadge
+                  count={adminCounts.pendingApprovals}
+                  label="pending approvals"
+                />
+              </Link>
+            </>
+          ) : null}
           <Link
             href="#"
             aria-disabled="true"
@@ -318,6 +379,24 @@ function deriveDisplayName(email: string): string {
     .join(' ');
 }
 
+async function loadAdminNavigationCounts(
+  session: Session
+): Promise<AdminNavigationCounts> {
+  try {
+    const [pendingApprovals, unreviewedShares] = await Promise.all([
+      countPendingAccessRequests(),
+      countUnreviewedArtistShares(session),
+    ]);
+    return { pendingApprovals, unreviewedShares };
+  } catch (error) {
+    console.error(
+      '[authenticated-layout] admin navigation counts failed',
+      error
+    );
+    return { pendingApprovals: 0, unreviewedShares: 0 };
+  }
+}
+
 export default async function AuthenticatedLayout({
   children,
 }: AuthenticatedLayoutProps) {
@@ -329,6 +408,16 @@ export default async function AuthenticatedLayout({
   if (!session) {
     redirect('/login');
   }
+
+  const membership = await getMembership(session);
+  if (!membership) {
+    redirect('/login?access=required');
+  }
+
+  const adminCounts: AdminNavigationCounts =
+    membership.role === 'admin'
+      ? await loadAdminNavigationCounts(session)
+      : { pendingApprovals: 0, unreviewedShares: 0 };
 
   const displayName = session.name ?? deriveDisplayName(session.email);
 
@@ -352,9 +441,38 @@ export default async function AuthenticatedLayout({
               {item.label}
             </Link>
           ))}
+          {membership.role === 'admin' ? (
+            <>
+              <Link
+                href="/admin/shares"
+                className="inline-flex min-h-[44px] items-center rounded-xl px-3 py-2 font-body text-sm font-medium text-foreground/80 transition outline-none hover:bg-[color:rgb(212_203_197_/_0.45)] focus-visible:ring-2 focus-visible:ring-[color:rgb(107_63_94_/_0.22)]"
+              >
+                Shares
+                <CountBadge
+                  count={adminCounts.unreviewedShares}
+                  label="unreviewed shared designs"
+                />
+              </Link>
+              <Link
+                href="/admin/members"
+                className="inline-flex min-h-[44px] items-center rounded-xl px-3 py-2 font-body text-sm font-medium text-foreground/80 transition outline-none hover:bg-[color:rgb(212_203_197_/_0.45)] focus-visible:ring-2 focus-visible:ring-[color:rgb(107_63_94_/_0.22)]"
+              >
+                Members
+                <CountBadge
+                  count={adminCounts.pendingApprovals}
+                  label="pending approvals"
+                />
+              </Link>
+            </>
+          ) : null}
         </nav>
       </header>
-      <Sidebar displayName={displayName} email={session.email} />
+      <Sidebar
+        displayName={displayName}
+        email={session.email}
+        isAdmin={membership.role === 'admin'}
+        adminCounts={adminCounts}
+      />
       <main className="flex-1 overflow-x-hidden overflow-y-auto px-5 py-6 sm:px-8 sm:py-8 lg:px-12 lg:py-10">
         {children}
       </main>

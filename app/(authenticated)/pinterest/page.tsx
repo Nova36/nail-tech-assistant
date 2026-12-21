@@ -4,7 +4,9 @@ import { BoardGrid } from '@/components/pinterest/BoardGrid';
 import { BoardGridSkeleton } from '@/components/pinterest/BoardGridSkeleton';
 import { EmptyBoardsState } from '@/components/pinterest/EmptyBoardsState';
 import { InsufficientScopeView } from '@/components/pinterest/InsufficientScopeView';
+import { PinterestUnavailable } from '@/components/pinterest/PinterestUnavailable';
 import { TokenInvalidView } from '@/components/pinterest/TokenInvalidView';
+import { isPinterestBoardsEnabled } from '@/lib/pinterest/availability';
 import {
   listPinterestBoards,
   verifyPinterestToken,
@@ -70,6 +72,10 @@ function BoardsSection({ boardsResource }: { boardsResource: BoardsResource }) {
 }
 
 export default async function PinterestPage() {
+  if (!isPinterestBoardsEnabled()) {
+    return <PinterestUnavailable />;
+  }
+
   const verify = await verifyPinterestToken();
 
   if (!verify.ok) {

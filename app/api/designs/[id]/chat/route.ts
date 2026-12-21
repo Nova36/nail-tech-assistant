@@ -8,6 +8,10 @@ import {
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { generate } from '@/lib/ai/generate';
+import {
+  reserveGenerationCredit,
+  settleGenerationCredit,
+} from '@/lib/auth/access';
 import { accumulateChatInstructions } from '@/lib/designs/chat-refinement';
 import {
   persistGenerationResult,
@@ -37,6 +41,7 @@ const STATUS_BY_ERROR_CODE: Record<string, number> = {
   design_not_found: 404,
   invalid_input: 400,
   session_full: 409,
+  budget_exceeded: 429,
 };
 
 function failure(
@@ -91,6 +96,10 @@ export async function POST(
   }
 
   let chatTurnRef: DocumentReference<DocumentData> | null = null;
+  let creditReservation:
+    | import('@/lib/auth/access').GenerationCreditReservation
+    | null = null;
+  let creditCommitted = false;
 
   async function markChatTurnFailed(where: string): Promise<void> {
     if (!chatTurnRef) {
@@ -206,6 +215,17 @@ export async function POST(
       .filter(Boolean)
       .join('\n');
 
+    const credit = await reserveGenerationCredit(session);
+    if (!credit.ok) {
+      return failure(
+        credit.reason === 'budget_exceeded'
+          ? 'budget_exceeded'
+          : 'unauthorized',
+        credit.message
+      );
+    }
+    creditReservation = credit.reservation;
+
     const chatTurnId = crypto.randomUUID();
     const now = new Date().toISOString();
     chatTurnRef = db
@@ -242,6 +262,7 @@ export async function POST(
     });
 
     if (!started.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
       await markChatTurnFailed('persistGenerationStart chat_turn update');
       return failure(
         mapStartFailureReason(started.reason),
@@ -265,7 +286,13 @@ export async function POST(
       outcome,
     });
 
+    if (!outcome.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'refunded');
+    }
+
     if (persisted.ok && outcome.ok) {
+      await settleGenerationCredit(session, credit.reservation, 'committed');
+      creditCommitted = true;
       return NextResponse.json(
         {
           status: 'success',
@@ -285,11 +312,15 @@ export async function POST(
     }
 
     await markChatTurnFailed('persistGenerationResult chat_turn update');
+    await settleGenerationCredit(session, credit.reservation, 'refunded');
     return failure(
       'unknown',
       persisted.ok ? 'failed to persist generation' : persisted.message
     );
   } catch (error) {
+    if (creditReservation && !creditCommitted) {
+      await settleGenerationCredit(session, creditReservation, 'refunded');
+    }
     await markChatTurnFailed('top-level catch chat_turn update');
 
     const code = (error as { code?: string } | null)?.code ?? 'unknown';
