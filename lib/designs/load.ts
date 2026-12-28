@@ -2,6 +2,12 @@ import 'server-only';
 
 import { getFirestore } from 'firebase-admin/firestore';
 
+import { resolveImageUrl } from '@/lib/designs/imageUrl';
+import {
+  buildPromptHistory,
+  type PromptHistoryChatTurn,
+  type PromptHistoryEntry,
+} from '@/lib/designs/loadPromptHistory';
 import { createServerFirebaseAdmin } from '@/lib/firebase/server';
 import {
   designConverter,
@@ -20,6 +26,7 @@ export type DesignDetail = {
     primaryReferenceMissing?: true;
   };
   latestGeneration: Generation | null;
+  promptHistory: PromptHistoryEntry[];
 };
 
 export async function loadDesignDetail(input: {
@@ -63,11 +70,29 @@ export async function loadDesignDetail(input: {
           .withConverter(generationConverter)
           .get()
       : null;
+    const generationsPromise = db
+      .collection('generations')
+      .where('designId', '==', design.id)
+      .get();
+    const chatTurnsPromise = db
+      .collection('designs')
+      .doc(design.id)
+      .collection('chat_turns')
+      .orderBy('createdAt', 'asc')
+      .get();
 
-    const [primarySnap, secondarySnaps, generationSnap] = await Promise.all([
+    const [
+      primarySnap,
+      secondarySnaps,
+      generationSnap,
+      generationsSnap,
+      chatTurnsSnap,
+    ] = await Promise.all([
       primaryPromise,
       Promise.all(secondaryPromises),
       generationPromise,
+      generationsPromise,
+      chatTurnsPromise,
     ]);
 
     const primary = primarySnap.exists ? (primarySnap.data() ?? null) : null;
@@ -97,6 +122,45 @@ export async function loadDesignDetail(input: {
       generationSnap && generationSnap.exists
         ? (generationSnap.data() ?? null)
         : null;
+    const generations = generationsSnap.docs
+      .map((snap) => ({
+        id: snap.id,
+        ...(snap.data() as Omit<Generation, 'id'>),
+      }))
+      .filter(
+        (generation): generation is Generation =>
+          generation.userId === input.userId &&
+          generation.designId === design.id
+      );
+    const chatTurns = chatTurnsSnap.docs
+      .map((snap) => ({
+        id: snap.id,
+        ...(snap.data() as Omit<PromptHistoryChatTurn, 'id'>),
+      }))
+      .filter(
+        (turn): turn is PromptHistoryChatTurn =>
+          turn.userId === input.userId && turn.designId === design.id
+      );
+
+    const promptHistory = buildPromptHistory({
+      design,
+      generations,
+      chatTurns,
+    });
+    const generationById = new Map(
+      generations.map((generation) => [generation.id, generation])
+    );
+    const hydratedPromptHistory = await Promise.all(
+      promptHistory.map(async (entry) => {
+        if (!entry.generationId) return entry;
+        const generation = generationById.get(entry.generationId);
+        if (!generation) return entry;
+        return {
+          ...entry,
+          imageUrl: await resolveImageUrl(generation.resultStoragePath),
+        };
+      })
+    );
 
     return {
       design,
@@ -107,6 +171,7 @@ export async function loadDesignDetail(input: {
         ...(primary ? {} : { primaryReferenceMissing: true as const }),
       },
       latestGeneration,
+      promptHistory: hydratedPromptHistory,
     };
   } catch (error) {
     const code = (error as { code?: string } | null)?.code ?? 'unknown';

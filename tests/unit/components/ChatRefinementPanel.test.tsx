@@ -117,6 +117,67 @@ describe('ChatRefinementPanel', () => {
     expect(items[2]).toHaveTextContent('third');
   });
 
+  it('renders the original prompt root and repeated-prompt generations as separate history nodes', async () => {
+    const promptHistory = [
+      {
+        id: `${DESIGN_ID}:initial`,
+        label: 'Initial prompt',
+        kind: 'initial' as const,
+        promptText: 'soft pink chrome',
+        generationId: null,
+        status: 'draft' as const,
+        createdAt: '2026-05-05T00:00:00Z',
+      },
+      {
+        id: 'gen-1',
+        label: 'Initial generation',
+        kind: 'generation' as const,
+        promptText: 'soft pink chrome',
+        generationId: 'gen-1',
+        status: 'success' as const,
+        createdAt: '2026-05-05T00:00:01Z',
+        imageUrl: 'https://example.com/gen-1.jpg',
+      },
+      {
+        id: 'gen-2',
+        label: 'Generation 2',
+        kind: 'generation' as const,
+        promptText: 'soft pink chrome',
+        generationId: 'gen-2',
+        status: 'success' as const,
+        createdAt: '2026-05-05T00:00:02Z',
+        imageUrl: 'https://example.com/gen-2.jpg',
+      },
+    ];
+    const onPromptHistorySelect = vi.fn();
+    const { ChatRefinementPanel } =
+      await import('@/components/ChatRefinementPanel');
+    render(
+      <ChatRefinementPanel
+        designId={DESIGN_ID}
+        initialPrompt="soft pink chrome"
+        promptHistory={promptHistory}
+        initialChatTurns={[]}
+        onTurnImageSelect={vi.fn()}
+        onPromptHistorySelect={onPromptHistorySelect}
+        viewingTurnIndex={null}
+      />
+    );
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+    expect(
+      screen.getByRole('button', { name: /initial prompt/i })
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: /generation 2/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /generation 2/i }));
+    expect(onPromptHistorySelect).toHaveBeenCalledWith(promptHistory[2]);
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe(
+      'soft pink chrome'
+    );
+    expect(screen.getByRole('button', { name: /^regenerate$/i })).toBeTruthy();
+  });
+
   it('failed turn row uses neutral Sent badge, not Failed', async () => {
     const turns = [
       turn('t1', 'success', 'ok', '2026-05-05T00:00:01Z'),
@@ -301,7 +362,7 @@ describe('ChatRefinementPanel', () => {
     expect(onTurnImageSelect.mock.calls[0]?.[0]?.id).toBe('t1');
   });
 
-  it('Send fires POST /api/designs/[id]/chat with the typed message', async () => {
+  it('Generate fires POST /api/designs/[id]/chat with the typed message', async () => {
     fetchSpy.mockResolvedValue({
       ok: true,
       status: 200,
@@ -327,8 +388,7 @@ describe('ChatRefinementPanel', () => {
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'soften the tip' } });
 
-    const send = screen.getByRole('button', { name: /^send$/i });
-    fireEvent.click(send);
+    fireEvent.click(screen.getByRole('button', { name: /^generate$/i }));
 
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -342,7 +402,7 @@ describe('ChatRefinementPanel', () => {
     expect(body.retryTurnId).toBeUndefined();
   });
 
-  it('Send is disabled when textarea has only whitespace', async () => {
+  it('Regenerate is disabled when textarea has only whitespace', async () => {
     const { ChatRefinementPanel } =
       await import('@/components/ChatRefinementPanel');
     render(
@@ -358,14 +418,14 @@ describe('ChatRefinementPanel', () => {
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: '   \n  ' } });
 
-    const send = screen.getByRole('button', { name: /^send$/i });
-    expect(send).toBeDisabled();
+    const regenerate = screen.getByRole('button', { name: /^regenerate$/i });
+    expect(regenerate).toBeDisabled();
 
-    fireEvent.click(send);
+    fireEvent.click(regenerate);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('Send clears the textarea after a successful POST', async () => {
+  it('keeps the executed prompt in the textarea after a successful POST', async () => {
     fetchSpy.mockResolvedValue({
       ok: true,
       status: 200,
@@ -391,14 +451,74 @@ describe('ChatRefinementPanel', () => {
     const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: 'add gold accents' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /^send$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^generate$/i }));
 
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalled();
     });
-    await waitFor(() => {
-      expect(textarea.value).toBe('');
+    expect(textarea.value).toBe('add gold accents');
+  });
+
+  it('fills the latest executed prompt on focus and switches between Regenerate and Generate', async () => {
+    const turns = [
+      turn('t1', 'success', 'make it glossy', '2026-05-05T00:00:01Z'),
+    ];
+    const { ChatRefinementPanel } =
+      await import('@/components/ChatRefinementPanel');
+    render(
+      <ChatRefinementPanel
+        designId={DESIGN_ID}
+        initialPrompt="original design"
+        initialChatTurns={turns}
+        onTurnImageSelect={vi.fn()}
+        viewingTurnIndex={null}
+      />
+    );
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('');
+    fireEvent.focus(textarea);
+    expect(textarea.value).toBe('make it glossy');
+    expect(screen.getByRole('button', { name: /^regenerate$/i })).toBeTruthy();
+
+    fireEvent.change(textarea, {
+      target: { value: 'make it glossy with chrome' },
     });
+    expect(screen.getByRole('button', { name: /^generate$/i })).toBeTruthy();
+
+    fireEvent.change(textarea, { target: { value: 'make it glossy' } });
+    expect(screen.getByRole('button', { name: /^regenerate$/i })).toBeTruthy();
+  });
+
+  it('uses the regenerate endpoint when the draft matches the latest executed prompt', async () => {
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 'success',
+        generationId: 'gen-regenerated',
+        imageUrl: 'https://example.com/regenerated.jpg',
+      }),
+    });
+    const { ChatRefinementPanel } =
+      await import('@/components/ChatRefinementPanel');
+    render(
+      <ChatRefinementPanel
+        designId={DESIGN_ID}
+        initialPrompt="original design"
+        initialChatTurns={[]}
+        onTurnImageSelect={vi.fn()}
+        viewingTurnIndex={null}
+      />
+    );
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    fireEvent.click(screen.getByRole('button', { name: /^regenerate$/i }));
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
+      `/api/designs/${DESIGN_ID}/regenerate`
+    );
   });
 
   it('badge label switches Current → "Comparing turn 03" when viewingTurnIndex === 2', async () => {

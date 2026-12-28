@@ -15,17 +15,12 @@ export function UploadZone({ onAdd, onError }: UploadZoneProps) {
   const inputId = useId();
   const [pending, setPending] = useState(false);
 
-  async function handleFileChange(file: File | null) {
-    if (!file) {
-      return;
-    }
-
+  async function uploadFile(file: File) {
     if (file.size > MAX_BYTES) {
       onError?.('file_too_large', 'max 10 MB');
       return;
     }
 
-    setPending(true);
     const previewUrl = URL.createObjectURL(file);
 
     const formData = new FormData();
@@ -52,6 +47,21 @@ export function UploadZone({ onAdd, onError }: UploadZoneProps) {
         'network',
         error instanceof Error ? error.message : 'upload failed'
       );
+    }
+  }
+
+  async function handleFileChange(files: File[]) {
+    if (files.length === 0) {
+      return;
+    }
+
+    setPending(true);
+    try {
+      // Keep the selected order deterministic so the first successful upload
+      // can become the primary reference in the wizard.
+      for (const file of files) {
+        await uploadFile(file);
+      }
     } finally {
       setPending(false);
     }
@@ -65,11 +75,12 @@ export function UploadZone({ onAdd, onError }: UploadZoneProps) {
       <input
         id={inputId}
         type="file"
+        multiple
         accept="image/jpeg,image/png,image/heic,image/heif"
         className="sr-only"
         onChange={(event) => {
-          const file = event.currentTarget.files?.[0] ?? null;
-          void handleFileChange(file);
+          const files = Array.from(event.currentTarget.files ?? []);
+          void handleFileChange(files);
           event.currentTarget.value = '';
         }}
       />

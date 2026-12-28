@@ -66,6 +66,7 @@ export default async function DesignDetailPage({
         initialImageUrl={initialImageUrl}
         initialSwatchUrl={initialSwatchUrl}
         initialChatTurns={initialChatTurns}
+        promptHistory={designDetail.promptHistory ?? []}
         designName={designDetail.design.name}
       />
     </main>

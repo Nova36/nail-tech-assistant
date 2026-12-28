@@ -41,6 +41,9 @@ export function Wizard({ initialPins }: WizardProps) {
         ? current
         : { ...current, [reference.id]: previewUrl }
     );
+    if (reference.source === 'upload') {
+      setPrimary((current) => current ?? reference);
+    }
   }
 
   function removeReference(referenceId: string) {

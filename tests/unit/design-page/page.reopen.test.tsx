@@ -122,6 +122,17 @@ function makeDesignDetail(design: typeof aliceDesign | null) {
           createdAt: design.createdAt,
         }
       : null,
+    promptHistory: [
+      {
+        id: `${design.id}:initial`,
+        label: 'Initial prompt',
+        kind: 'initial',
+        promptText: design.promptText,
+        generationId: null,
+        status: 'draft',
+        createdAt: design.createdAt,
+      },
+    ],
   };
 }
 
@@ -184,6 +195,27 @@ describe('d6 — page reopen: Confirm receives restored state', () => {
 
     const props = mockConfirm.mock.calls[0][0] as Record<string, unknown>;
     expect(props.promptText).toBe('soft watercolor florals');
+  });
+
+  it('passes persisted prompt history to Confirm', async () => {
+    mockGetSession.mockResolvedValue({
+      uid: ALICE_UID,
+      email: 'alice@test.com',
+      name: null,
+    });
+    mockLoadDesignDetail.mockResolvedValue(makeDesignDetail(aliceDesign));
+
+    await renderPage(DESIGN_ID);
+
+    const props = mockConfirm.mock.calls[0][0] as Record<string, unknown>;
+    expect(props.promptHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: `${DESIGN_ID}:initial`,
+          promptText: 'soft watercolor florals',
+        }),
+      ])
+    );
   });
 
   it('passes nailShape from design to Confirm', async () => {

@@ -29,7 +29,7 @@ export type ProviderResult =
       message: string;
     };
 
-const MODEL_ID = 'gemini-3.1-flash-image-preview';
+const MODEL_ID = 'gemini-3.1-flash-image';
 const GCP_PROJECT = 'nail-tech-assistant';
 const GCP_LOCATION = 'global';
 // 2x2 transparent PNG — minimum valid bytes for VERTEX_MOCK=ok mode.

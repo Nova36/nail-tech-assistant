@@ -39,6 +39,7 @@ export async function POST(
       design_unauthorized: 403,
       design_not_found: 404,
       invalid_input: 400,
+      budget_exceeded: 429,
     };
     const status = statusByErrorCode[result.errorCode] ?? 400;
 

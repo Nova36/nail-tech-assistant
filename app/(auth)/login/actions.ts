@@ -1,11 +1,12 @@
 'use server';
 
-import { assertAllowedEmail } from '@/lib/auth/allowlist';
+import { requestOrCheckAccess } from '@/lib/auth/access';
 import { env } from '@/lib/env';
 
 export type LoginActionState =
   | { status: 'idle' }
   | { status: 'sent' }
+  | { status: 'requested' }
   | {
       status: 'rejected';
       message: string;
@@ -37,17 +38,18 @@ export async function loginAction(
   }
 
   const email = String(formData.get('email') ?? '').trim();
-  const gate = assertAllowedEmail(email);
+  const gate = await requestOrCheckAccess(email);
 
   if (!gate.ok) {
-    if (gate.reason === 'invalid_format') {
-      return {
-        status: 'rejected',
-        message: 'Please enter a valid email address.',
-        reason: 'invalid_format',
-      };
-    }
+    return {
+      status: 'rejected',
+      message: 'Please enter a valid email address.',
+      reason: 'invalid_format',
+    };
+  }
 
+  if (gate.status === 'pending') return { status: 'requested' };
+  if (gate.status === 'suspended' || gate.status === 'denied') {
     return {
       status: 'rejected',
       message: 'Only the configured email can sign in.',

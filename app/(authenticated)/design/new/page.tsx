@@ -1,3 +1,4 @@
+import { isPinterestBoardsEnabled } from '@/lib/pinterest/availability';
 import {
   listPinterestBoardPins,
   listPinterestBoards,
@@ -12,6 +13,10 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 async function loadInitialPins(): Promise<PinterestPin[]> {
+  if (!isPinterestBoardsEnabled()) {
+    return [];
+  }
+
   const verify = await verifyPinterestToken();
   if (!verify.ok) {
     console.warn('[design/new] pinterest verify failed', {

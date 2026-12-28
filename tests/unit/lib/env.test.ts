@@ -35,6 +35,12 @@ function envWithout(key: EnvKey): NodeJS.ProcessEnv {
 describe('lib/env — module-load validation (AC#1)', () => {
   beforeEach(() => {
     vi.resetModules();
+    // Prevent a developer's real service-account blob (loaded by another test
+    // through Next's dotenv bootstrap) from hydrating the split variables that
+    // this suite intentionally removes.
+    vi.stubEnv('FIREBASE_SERVICE_ACCOUNT_JSON', undefined as unknown as string);
+    delete (process.env as Record<string, string | undefined>)
+      .FIREBASE_SERVICE_ACCOUNT_JSON;
   });
 
   afterEach(() => {
